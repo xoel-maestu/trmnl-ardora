@@ -1,0 +1,5 @@
+data/
+_build/
+.env
+*.zip
+__pycache__/

@@ -1,0 +1,7 @@
+---
+watch:
+  - src
+  - .trmnlp.yml
+custom_fields:
+  beach: "43.5543,-7.1563"
+time_zone: Europe/Madrid

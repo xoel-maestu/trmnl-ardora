@@ -1,0 +1,107 @@
+<style>
+  .shore { position: absolute; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+</style>
+<script>
+// The shore seen from above: sand at the top, sea at the bottom. Height on the screen is
+// height on the beach, on a fixed scale, so spring tides and storms show as they are.
+function drawShore(canvas, sea) {
+  var tide = sea.tide, wet = sea.wet, setup = sea.setup, swash = sea.swash, wave = sea.wave, period = sea.period,
+      wind = sea.wind, clouds = sea.clouds, rain = sea.rain, day = sea.day, seed = sea.seed;
+  // The shore seen from above: sand at the top, sea at the bottom. Height on the screen is
+  // height on the beach, on a fixed scale, so spring tides and storms show as they are.
+  var LOW = -4.9, HIGH = 3.1;                        // metres over mean sea level
+  var wide = canvas.clientWidth || 800, tall = canvas.clientHeight || 480, dpr = window.devicePixelRatio || 1;
+  // One dot per pixel; on denser screens a dot takes a whole block, to draw in time.
+  var block = Math.ceil(Math.sqrt(wide * tall * dpr * dpr / 700000));
+  var W = canvas.width = Math.round(wide * dpr / block), H = canvas.height = Math.round(tall * dpr / block);
+  var u = Math.max(W / 800, H / 480);                // every size below is for an 800 x 480 screen
+  var clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
+  var smooth = function (a, b, v) { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
+  var hash = function (x, y) { var h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  var noise = function (x, y) {
+    var i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b);
+    return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b;
+  };
+  var fbm = function (x, y) { return 0.55 * noise(x, y) + 0.3 * noise(x * 2.1 + 9, y * 2.1) + 0.15 * noise(x * 4.3, y * 4.3 + 7); };
+  // Foam lace: bright along the borders between cells.
+  var lace = function (x, y) {
+    var bend = x; x += 1.5 * noise(x * 0.8, y * 0.8 + 31) + 0.4 * noise(x * 2.6, y * 2.6); y += 1.5 * noise(bend * 0.8 + 77, y * 0.8);
+    var i = Math.floor(x), j = Math.floor(y), one = 9, two = 9;
+    for (var a = -1; a < 2; a++) for (var b = -1; b < 2; b++) {
+      var dx = i + a + hash(i + a, j + b) - x, dy = j + b + hash(i + a + 57, j + b + 91) - y, d = Math.sqrt(dx * dx + dy * dy);
+      if (d < one) { two = one; one = d; } else if (d < two) two = d;
+    }
+    return (1 - smooth(0.03, 0.12 + 0.3 * noise(x * 0.5, y * 0.5 + 13), two - one)) * smooth(0.12, 0.45, noise(x * 0.7 + 5, y * 0.7));
+  };
+  var toY = function (z) { return H * (1 - (z - LOW) / (HIGH - LOW)); }, metre = H / (HIGH - LOW);
+
+  // Each swash leaves the edge of the water in rounded tongues. k = 0 is the latest one.
+  function tongues(k, reach) {
+    var edge = new Float32Array(W), step = 150 * u;
+    for (var x = 0; x < W; x++) {
+      var best = -9;
+      for (var c = Math.floor(x / step) - 2; c <= x / step + 2; c++) {
+        var at = (c + 0.2 + 0.9 * hash(c, 300 + k)) * step, wide = (0.75 + 0.6 * hash(c, 400 + k)) * step, d = (x - at) / wide;
+        best = Math.max(best, (0.25 + 0.75 * hash(c, 500 + k)) - 1.1 * d * d);
+      }
+      edge[x] = toY(tide + setup + reach * clamp(best, -0.45, 1)) + (noise(x / (22 * u), 20 + k) - 0.5) * 7 * u;
+    }
+    return edge;
+  }
+  var reach = Math.max(swash * 0.55, 0.05), now = tongues(0, reach), old = [tongues(1, reach * 1.05), tongues(2, reach * 1.25)];
+  // Waves on their way in: farther apart when the period is long, whiter when they are high.
+  var gap = clamp(period * 6.2, 34, 105) * u, height = 1 - Math.exp(-wave / 1.6), gust = clamp((wind - 6) / 40, 0, 1);
+  var night = 1 - day, dry = 0.95 - 0.3 * night - 0.2 * clouds * day, damp = 0.56 - 0.24 * night;
+  var light = new Float32Array(W * H), wetY = toY(wet + setup + swash * 0.45);
+  for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+    var e = now[x], v;
+    if (y < e) {                                     // sand
+      var limit = wetY + (fbm(x / (120 * u), 3) - 0.5) * 34 * u, w = smooth(limit - 9 * u, limit + 16 * u, y);
+      var grain = hash(x >> 1, (y >> 1) + 9000) < 0.004 + 0.02 * smooth(0.5, 0.8, fbm(x / (150 * u), y / (40 * u))) ? -0.7 : 0;
+      var shade = 4 * clouds * (1 - clouds) * 0.45 * day * smooth(0.4, 0.62, noise(x / (260 * u) + 3, y / (150 * u)));
+      var blown = 0.5 * clamp((wind - 15) / 35, 0, 1) * smooth(0.6, 0.8, noise((x + y) / (90 * u), y / (3 * u)));
+      v = (dry + grain - shade - blown) * (1 - w) + (damp + 0.1 * smooth(e - 70 * u, e, y)) * w;
+      old.forEach(function (o, k) { var d = Math.abs(y - o[x]) / u; if (o[x] < e && d < 3) v = Math.max(v, (0.95 - 0.12 * k) * smooth(3, 0.5, d) * smooth(0.25, 0.5, noise(x / (26 * u), 60 + k))); });
+      v -= 0.4 * smooth(7 * u, 0, e - y);            // the thin dark line under the foam
+    } else {                                         // sea
+      var far = (y - e) / u, deep = smooth(0, 260, far);
+      v = 0.36 - 0.2 * deep - 0.07 * night;
+      v += (fbm(x / (38 * u), y / (9 * u)) - 0.5) * (0.16 + 0.35 * gust);
+      if (gust > 0) v += gust * 0.9 * smooth(0.7, 0.84, noise((x + y * 1.5) / (46 * u), y / (2.4 * u))) * smooth(0.35, 0.65, noise(x / (190 * u), y / (80 * u)));
+      var base = y - (0.18 * e + 0.82 * toY(tide + setup)), drift = (fbm(x / (210 * u), y / (260 * u) + 40) - 0.5) * gap * 1.9;
+      var turn = (base + drift) / gap, n = Math.floor(turn), f = turn - n;   // f = 0 at the front of wave n
+      if (n >= 1) {
+        var run = noise(x / (130 * u) + n * 17, n * 5), strong = height * smooth(0.62 - 0.45 * height, 0.95 - 0.3 * height, run + 0.12) * Math.pow(0.8, n - 1);
+        v += strong * 1.5 * smooth(0.05 + 0.16 * height, 0, f);
+        v += strong * 0.9 * smooth(0.62, 0.1, f) * lace(x / (15 * u), y / (9 * u));
+        v -= (0.1 + 0.16 * height) * smooth(0.78, 1, f);                     // the shaded face ahead of the next one
+      }
+      var band = (12 + 26 * height);
+      v = Math.max(v, 1.05 * smooth(band * 0.35, 0, far));
+      v = Math.max(v, 0.95 * lace(x / (17 * u), y / (12 * u)) * smooth(band * 2.6, band * 0.3, far));
+    }
+    light[y * W + x] = clamp(v, 0.02, 1);
+  }
+  if (rain >= 0.1) for (var i = 0, drops = clamp(60 + rain * 90, 0, 500); i < drops; i++) {
+    var rx = hash(i, 801) * W, ry = hash(i, 802) * H, l = (9 + 9 * hash(i, 803)) * u;
+    for (var q = 0; q < l; q++) { var px = Math.round(rx - q * 0.3), py = Math.round(ry + q); if (px > 0 && px < W && py < H) { light[py * W + px] = 1; light[py * W + px - 1] = 0; } }
+  }
+  // Only ink and paper: the error of each dot is passed to its neighbours (Atkinson).
+  var ctx = canvas.getContext("2d"), image = ctx.createImageData(W, H);
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    var p = y * W + x, on = light[p] + (hash(x, y + 5000) - 0.5) * 0.08 > 0.5 ? 1 : 0, err = (light[p] - on) / 8;
+    if (x + 1 < W) light[p + 1] += err; if (x + 2 < W) light[p + 2] += err;
+    if (y + 1 < H) { if (x) light[p + W - 1] += err; light[p + W] += err; if (x + 1 < W) light[p + W + 1] += err; }
+    if (y + 2 < H) light[p + 2 * W] += err;
+    image.data[4 * p] = image.data[4 * p + 1] = image.data[4 * p + 2] = 255 * on; image.data[4 * p + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+document.addEventListener("DOMContentLoaded", function () {
+  var ready = {{ ready | default: false }};
+  if (!ready) { window.TRMNL_SKIP_SCREEN_GENERATION = true; return; }    // keep the last sea
+  document.querySelectorAll(".shore").forEach(function (canvas) {
+    drawShore(canvas, { tide: {{ tide | default: 0 }}, wet: {{ wet | default: 0 }}, setup: {{ setup | default: 0 }}, swash: {{ swash | default: 0 }}, wave: {{ wave | default: 0 }}, period: {{ period | default: 9 }}, wind: {{ wind | default: 0 }}, clouds: {{ clouds | default: 0 }}, rain: {{ rain | default: 0 }}, day: {{ day | default: 0 }}, seed: {{ seed | default: 1 }} });
+  });
+});
+</script>
