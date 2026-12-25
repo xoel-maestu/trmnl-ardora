@@ -1,0 +1,19 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: node --test test/
+      - name: No private data in the files
+        run: ./tools/check-public.sh
+      - name: Lint the plugin
+        run: docker run --rm -v "$PWD:/plugin" trmnl/trmnlp lint
