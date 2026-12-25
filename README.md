@@ -43,7 +43,7 @@ You need Docker. The official preview tool is [trmnlp](https://github.com/usetrm
 ```sh
 docker run --rm -it -p 4567:4567 -v "$PWD:/plugin" trmnl/trmnlp serve   # http://localhost:4567
 docker run --rm -v "$PWD:/plugin" trmnl/trmnlp lint
-node --test test/              # the numbers behind the drawing
+node --test                    # the numbers behind the drawing
 ./tools/check-public.sh      # no address, mail or key in the files
 ```
 
